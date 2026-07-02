@@ -37,11 +37,6 @@ export default function MovieDetails({ movie, onBack, isLiked, isWatchLater, onL
                 <Typography variant="subtitle1">{movie.anio}</Typography>
               </div>
               <span>•</span>
-              <div className="flex items-center gap-1">
-                <Globe size={18} />
-                <Typography variant="subtitle1" className="capitalize">{movie.origen || 'Desconocido'}</Typography>
-              </div>
-              <span>•</span>
               <div className="flex flex-wrap gap-2">
                 {movie.generos.map((g, i) => {
                   const genero = g.toLowerCase() === 'unknown' ? 'Desconocido' : g;
@@ -90,19 +85,6 @@ export default function MovieDetails({ movie, onBack, isLiked, isWatchLater, onL
               {movie.sinopsis}
             </Typography>
             
-            {movie.wikiPage && movie.wikiPage !== "unknown" && (
-              <div className="pt-4 mt-4 border-t border-gray-700/50">
-                <a 
-                  href={movie.wikiPage} 
-                  target="_blank" 
-                  rel="noopener noreferrer"
-                  className="flex items-center gap-2 text-blue-400 hover:text-blue-300 transition-colors w-fit"
-                >
-                  <ExternalLink size={18} />
-                  <Typography variant="body2">Leer artículo completo en Wikipedia</Typography>
-                </a>
-              </div>
-            )}
           </Paper>
         </Grid>
 
