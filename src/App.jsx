@@ -1,9 +1,20 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 import { CssBaseline, Container, Tabs, Tab, Box, TextField, Button, Typography, InputAdornment, Select, MenuItem, Divider } from '@mui/material';
 import { Search as SearchIcon, Film, Heart, Clock, Sparkles } from 'lucide-react';
 import MovieCard from './components/MovieCard';
 import MovieDetails from './components/MovieDetails';
+import { getRecommendedMovies, loadMovieCatalog, searchCatalogByField } from './movieCatalog';
+
+const fieldSearchTypes = new Set(['director', 'cast', 'genre', 'year']);
+
+const searchTypeLabels = {
+  text: 'texto',
+  director: 'director',
+  cast: 'reparto',
+  genre: 'género',
+  year: 'año',
+};
 
 const darkTheme = createTheme({
   palette: {
@@ -19,7 +30,7 @@ const darkTheme = createTheme({
 });
 
 export default function App() {
-  const [currentTab, setCurrentTab] = useState(0); // 0: Buscar, 1: Ver más tarde, 2: Likes
+  const [currentTab, setCurrentTab] = useState(0); // 0: Buscar, 1: Ver más tarde, 2: Likes, 3: Recomendadas
   const [searchQuery, setSearchQuery] = useState('');
   const [searchType, setSearchType] = useState('text');
   const [activeSearch, setActiveSearch] = useState({ query: '', type: 'text' });
@@ -48,6 +59,29 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [selectedMovie, setSelectedMovie] = useState(null);
+  const [movieCatalog, setMovieCatalog] = useState([]);
+  const [catalogLoading, setCatalogLoading] = useState(false);
+  const [catalogError, setCatalogError] = useState('');
+  const [recommendedMovies, setRecommendedMovies] = useState([]);
+  const [recommendationsLoading, setRecommendationsLoading] = useState(false);
+
+  const ensureMovieCatalog = useCallback(async () => {
+    if (movieCatalog.length > 0) return movieCatalog;
+
+    setCatalogLoading(true);
+    setCatalogError('');
+    try {
+      const catalog = await loadMovieCatalog();
+      setMovieCatalog(catalog);
+      return catalog;
+    } catch (err) {
+      console.error('Error cargando catalogo:', err);
+      setCatalogError('No se pudo cargar el catalogo local de peliculas.');
+      return [];
+    } finally {
+      setCatalogLoading(false);
+    }
+  }, [movieCatalog]);
 
   const handleSearch = (e) => {
     e.preventDefault();
@@ -88,6 +122,15 @@ export default function App() {
       setTotalMatches(0);
       setErrorMsg('');
       try {
+        if (fieldSearchTypes.has(activeSearch.type)) {
+          const catalog = await ensureMovieCatalog();
+          const filteredResults = searchCatalogByField(catalog, activeSearch.query, activeSearch.type);
+
+          setSearchResults(filteredResults.slice(0, 5));
+          setTotalMatches(filteredResults.length);
+          return;
+        }
+
         const response = await fetch(`http://localhost:3000/api/search?q=${encodeURIComponent(activeSearch.query)}&type=${activeSearch.type}&offset=0&limit=5`);
         const data = await response.json();
         if (response.status === 503) {
@@ -107,12 +150,21 @@ export default function App() {
     };
 
     fetchInitial();
-  }, [activeSearch]);
+  }, [activeSearch, ensureMovieCatalog]);
 
   const loadMore = async () => {
     setLoading(true);
     try {
       const offset = searchResults.length;
+      if (fieldSearchTypes.has(activeSearch.type)) {
+        const catalog = await ensureMovieCatalog();
+        const filteredResults = searchCatalogByField(catalog, activeSearch.query, activeSearch.type);
+
+        setSearchResults(prev => [...prev, ...filteredResults.slice(offset, offset + 5)]);
+        setTotalMatches(filteredResults.length);
+        return;
+      }
+
       const response = await fetch(`http://localhost:3000/api/search?q=${encodeURIComponent(activeSearch.query)}&type=${activeSearch.type}&offset=${offset}&limit=5`);
       const data = await response.json();
       if (data.peliculas) {
@@ -124,6 +176,31 @@ export default function App() {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (currentTab !== 3 || selectedMovie) return;
+
+    let isCancelled = false;
+
+    const loadRecommendations = async () => {
+      setRecommendationsLoading(true);
+      try {
+        const catalog = await ensureMovieCatalog();
+        if (isCancelled) return;
+
+        const amount = likedMovies.size > 0 ? 2 : 5;
+        setRecommendedMovies(getRecommendedMovies(catalog, likedMovies, amount));
+      } finally {
+        if (!isCancelled) setRecommendationsLoading(false);
+      }
+    };
+
+    loadRecommendations();
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [currentTab, ensureMovieCatalog, likedMovies, selectedMovie]);
 
 
   const renderVerMasTarde = () => {
@@ -176,12 +253,25 @@ export default function App() {
             }}
           >
             <MenuItem value="text">Palabra Clave (Todo)</MenuItem>
-            <MenuItem value="tag">Etiqueta (Director/Reparto/Género)</MenuItem>
+            <MenuItem value="director">Director</MenuItem>
+            <MenuItem value="cast">Reparto</MenuItem>
+            <MenuItem value="genre">Género</MenuItem>
+            <MenuItem value="year">Año</MenuItem>
           </Select>
           <TextField
             fullWidth
             variant="outlined"
-            placeholder={searchType === 'text' ? "Buscar por título, sinopsis..." : "Ej: Christopher Nolan, Action..."}
+            placeholder={
+              searchType === 'text'
+                ? "Buscar por título, sinopsis..."
+                : searchType === 'director'
+                  ? 'Ej: Christopher Nolan'
+                  : searchType === 'cast'
+                    ? 'Ej: Keanu Reeves'
+                    : searchType === 'genre'
+                      ? 'Ej: horror'
+                      : 'Ej: 1999'
+            }
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             slotProps={{
@@ -209,7 +299,7 @@ export default function App() {
 
         <div className="mb-6 flex justify-between items-center">
           <Typography variant="h6" className="text-gray-300 font-medium">
-            {activeSearch.query ? `Resultados para "${activeSearch.query}"` : 'Busca una película para comenzar'}
+            {activeSearch.query ? `Resultados por ${searchTypeLabels[activeSearch.type]} para "${activeSearch.query}"` : 'Busca una película para comenzar'}
           </Typography>
           {activeSearch.query && (
             <Typography variant="body2" className="text-gray-500">
@@ -304,6 +394,62 @@ export default function App() {
     );
   };
 
+  const renderRecomendadas = () => {
+    const hasLikes = likedMovies.size > 0;
+
+    return (
+      <div>
+        <Typography variant="h5" className="text-white font-bold mb-4 flex items-center gap-2">
+          <Sparkles className="text-blue-400" />
+          Películas Recomendadas
+        </Typography>
+        <Divider className="bg-gray-700 mb-6" />
+
+        {catalogError && (
+          <div className="mb-6 p-4 bg-red-900/50 border border-red-500 rounded-lg text-red-200">
+            {catalogError}
+          </div>
+        )}
+
+        {recommendationsLoading || catalogLoading ? (
+          <div className="text-center py-20 bg-gray-800 rounded-xl border border-gray-700">
+            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-500 mx-auto mb-4"></div>
+            <Typography variant="h6" className="text-gray-400">Preparando recomendaciones...</Typography>
+          </div>
+        ) : recommendedMovies.length > 0 ? (
+          <>
+            <Typography variant="body2" className="text-gray-400 mb-6">
+              {hasLikes
+                ? 'Priorizamos películas con al menos 2 géneros en común con tus likes.'
+                : 'Aún no tienes likes, así que te mostramos opciones aleatorias.'}
+            </Typography>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-2 gap-6">
+              {recommendedMovies.map((movie) => (
+                <MovieCard
+                  key={movie.id}
+                  movie={movie}
+                  isLiked={likedMovies.has(movie.id)}
+                  isWatchLater={watchLaterMovies.has(movie.id)}
+                  onLike={() => toggleLike(movie)}
+                  onWatchLater={() => toggleWatchLater(movie)}
+                  onViewDetails={setSelectedMovie}
+                />
+              ))}
+            </div>
+          </>
+        ) : (
+          <div className="p-8 bg-gray-800/50 rounded-xl border border-gray-700 text-center">
+            <Typography className="text-gray-400">
+              {hasLikes
+                ? 'No encontramos películas con al menos 2 géneros iguales a tus likes.'
+                : 'No hay películas disponibles para recomendar.'}
+            </Typography>
+          </div>
+        )}
+      </div>
+    );
+  };
+
   return (
     <ThemeProvider theme={darkTheme}>
       <CssBaseline />
@@ -331,6 +477,7 @@ export default function App() {
                 <Tab icon={<SearchIcon size={20} />} iconPosition="start" label="Buscar" />
                 <Tab icon={<Clock size={20} />} iconPosition="start" label={`Ver más tarde (${watchLaterMovies.size})`} />
                 <Tab icon={<Heart size={20} />} iconPosition="start" label={`Mis Likes (${likedMovies.size})`} />
+                <Tab icon={<Sparkles size={20} />} iconPosition="start" label="Recomendadas" />
               </Tabs>
             )}
           </Container>
@@ -351,6 +498,7 @@ export default function App() {
               {currentTab === 0 && renderBusqueda()}
               {currentTab === 1 && renderVerMasTarde()}
               {currentTab === 2 && renderLikes()}
+              {currentTab === 3 && renderRecomendadas()}
             </>
           )}
         </Container>
